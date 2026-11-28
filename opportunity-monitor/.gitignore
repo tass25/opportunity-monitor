@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+.venv/
+venv/
+.env
+data/
+*.db
+*.sqlite
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+htmlcov/
+CLAUDE.md
+.claude/
