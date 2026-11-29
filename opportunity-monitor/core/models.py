@@ -64,12 +64,16 @@ class Opportunity(Base):
     language: Mapped[str | None] = mapped_column(String(10))
     raw_json: Mapped[str | None] = mapped_column(Text)
     content_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    language_group: Mapped[str | None] = mapped_column(String(10))
+    sector_tags: Mapped[str | None] = mapped_column(String(500))
+    deloitte_relevant: Mapped[bool | None] = mapped_column(default=True)
     collected_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     __table_args__ = (
         Index("ix_opp_source_external", "source_id", "external_id"),
         Index("ix_opp_deadline", "deadline"),
         Index("ix_opp_country", "country"),
+        Index("ix_opp_language_group", "language_group"),
     )
 
 

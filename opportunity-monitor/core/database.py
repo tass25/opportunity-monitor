@@ -13,12 +13,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import structlog
-from sqlalchemy import create_engine, desc, func, select
+from sqlalchemy import create_engine, desc, func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 logger = structlog.get_logger()
 
 from config.settings import settings
+from core.classifier import classify_opportunity
 from core.models import AuditLog, Base, CollectionRun, Opportunity, RunStatus, Source, SourceType
 from core.schemas import CollectionResult, RawOpportunity
 
@@ -31,7 +32,24 @@ SessionLocal = sessionmaker(bind=engine)
 
 def init_db() -> None:
     Base.metadata.create_all(engine)
+    _migrate_add_columns()
     _seed_sources()
+
+
+def _migrate_add_columns() -> None:
+    """Add new columns to existing tables (SQLite has no IF NOT EXISTS for columns)."""
+    new_columns = [
+        ("opportunities", "language_group", "VARCHAR(10)"),
+        ("opportunities", "sector_tags", "VARCHAR(500)"),
+        ("opportunities", "deloitte_relevant", "BOOLEAN DEFAULT 1"),
+    ]
+    with engine.connect() as conn:
+        for table, col, col_type in new_columns:
+            try:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {col_type}"))
+                conn.commit()
+            except Exception:
+                conn.rollback()
 
 
 def _seed_sources() -> None:
@@ -108,6 +126,7 @@ def store_results(result: CollectionResult) -> tuple[int, int]:
             ).scalar_one_or_none()
 
             if exists is None:
+                tags = classify_opportunity(opp.country, opp.title, opp.description)
                 db_opp = Opportunity(
                     source_id=opp.source_id,
                     external_id=opp.external_id,
@@ -126,6 +145,9 @@ def store_results(result: CollectionResult) -> tuple[int, int]:
                     language=opp.language,
                     raw_json=opp.raw_json or json.dumps(opp.model_dump(), default=str),
                     content_hash=content_hash,
+                    language_group=tags["language_group"],
+                    sector_tags=tags["sector_tags"],
+                    deloitte_relevant=tags["deloitte_relevant"],
                 )
                 session.add(db_opp)
                 new_count += 1
@@ -205,6 +227,26 @@ def check_source_health(source_id: str, current_count: int) -> dict:
         }
 
     return {"status": "healthy", "source_id": source_id, "current": current_count}
+
+
+def backfill_classifications() -> int:
+    """Classify existing opportunities that don't have tags yet."""
+    updated = 0
+    with SessionLocal() as session:
+        untagged = session.execute(
+            select(Opportunity).where(Opportunity.sector_tags.is_(None))
+        ).scalars().all()
+
+        for opp in untagged:
+            tags = classify_opportunity(opp.country, opp.title, opp.description)
+            opp.language_group = tags["language_group"]
+            opp.sector_tags = tags["sector_tags"]
+            opp.deloitte_relevant = tags["deloitte_relevant"]
+            updated += 1
+
+        session.commit()
+    logger.info("backfill_complete", updated=updated)
+    return updated
 
 
 def get_session() -> Session:

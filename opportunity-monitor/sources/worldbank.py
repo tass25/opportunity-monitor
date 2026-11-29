@@ -85,7 +85,13 @@ class WorldBankCollector(BaseCollector):
         return []
 
     def _parse_notice(self, notice: dict) -> RawOpportunity | None:
-        title = notice.get("bid_description") or notice.get("project_name", "")
+        bid = (notice.get("bid_description") or "").strip()
+        project = (notice.get("project_name") or "").strip()
+
+        if project and bid and project.lower() != bid.lower():
+            title = f"{project} — {bid}"
+        else:
+            title = bid or project
         if not title:
             return None
 
@@ -94,12 +100,15 @@ class WorldBankCollector(BaseCollector):
         )
         pub_date = self._parse_date(notice.get("noticedate"))
 
+        notice_id = notice.get("id", "")
+        notice_url = f"https://projects.worldbank.org/en/projects-operations/procurement-detail/{notice_id}" if notice_id else None
+
         return RawOpportunity(
             source_id="worldbank",
-            external_id=notice.get("id"),
-            title=title.strip()[:500],
-            description=notice.get("bid_description", "").strip()[:5000],
-            url=notice.get("contact_web_url"),
+            external_id=notice_id or None,
+            title=title[:500],
+            description=bid[:5000] if bid else title[:5000],
+            url=notice_url,
             country=notice.get("project_ctry_name") or notice.get("contact_ctry_name"),
             region=notice.get("regionname"),
             sector=notice.get("procurement_group"),
