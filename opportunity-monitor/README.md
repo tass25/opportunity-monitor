@@ -214,43 +214,40 @@ This pattern is built into a **shared `LLMExtractor`** class — every new scrap
 
 ---
 
-## Design Patterns
-
-| Pattern | Where | What it does |
-|---------|-------|-------------|
-| **Strategy** | Each source file | Different collection method, same interface (`_collect()` → `list[RawOpportunity]`) |
-| **Template Method** | `BaseCollector.collect()` | Wraps every collector with timing, circuit breaking, error handling |
-| **Circuit Breaker** | `BaseCollector` | 3 consecutive failures → source auto-skipped |
-| **Dual Extraction** | All scrapers | CSS first → LLM fallback if CSS returns nothing |
-| **Health Monitoring** | `check_source_health()` | Compares results against historical average, alerts on anomalies |
-| **Hub-and-Spoke** | Orchestrator | One coordinator, isolated collectors, no cross-talk |
-| **Repository** | `database.py` | All DB access behind `store_results()` — swap DB engine freely |
-| **Dedup** | `compute_hash()` | SHA-256 of `source_id:external_id:title:url` — no duplicates ever |
-
----
-
 ## Project Structure
 
 ```
 opportunity-monitor/
-├── config/settings.py          # All config from .env (Pydantic)
+├── config/
+│   ├── settings.py                      # All config from .env (Pydantic)
+│   └── screening_profiles/
+│       └── deloitte_tunisie.yaml        # Screening rules (weights, countries, sectors)
 ├── core/
-│   ├── models.py               # DB tables: Opportunity, CollectionRun, AuditLog
-│   ├── schemas.py              # RawOpportunity, CollectionResult
-│   └── database.py             # Dedup, storage, health monitoring, seeds
+│   ├── models.py                        # DB schema: Opportunity, CollectionRun, AuditLog
+│   ├── schemas.py                       # RawOpportunity, CollectionResult
+│   ├── classifier.py                    # Country language groups + sector tagging
+│   └── database.py                      # Dedup, storage, health monitoring, screening
 ├── collector/
-│   ├── base.py                 # BaseCollector (abstract + circuit breaker)
-│   └── llm_extractor.py        # Shared LLM fallback extraction
+│   ├── base.py                          # BaseCollector (abstract + circuit breaker)
+│   └── llm_extractor.py                # Shared LLM fallback extraction
+├── screening/
+│   ├── rules.py                         # 6 scoring rules (Protocol-based, pluggable)
+│   ├── engine.py                        # ScreeningEngine — runs rules, aggregates scores
+│   └── profile.py                       # ScreeningProfile — loads config from YAML
 ├── sources/
-│   ├── worldbank.py            # API GET
-│   ├── grantsgov.py            # API POST
-│   ├── afdb.py                 # Playwright + BeautifulSoup
-│   ├── undp.py                 # httpx + BeautifulSoup
-│   ├── ungm.py                 # Playwright + LLM agent loop
-│   └── j360.py                 # Playwright + login + Angular
-├── orchestrator/runner.py      # Runs everything, stores results
-├── ui/app.py                   # Streamlit dashboard
-└── .env                        # API keys, credentials (gitignored)
+│   ├── worldbank.py                     # API GET
+│   ├── grantsgov.py                     # API POST
+│   ├── afdb.py                          # Playwright + BeautifulSoup
+│   ├── undp.py                          # httpx + BeautifulSoup
+│   ├── ungm.py                          # Playwright + LLM agent loop
+│   └── j360.py                          # Playwright + login + Angular SPA
+├── orchestrator/runner.py               # Runs collectors → stores → screens
+├── ui/app.py                            # Streamlit dashboard (Deloitte branded)
+├── tests/
+│   └── test_worldbank.py
+├── pyproject.toml
+├── .env.example
+└── .env                                 # API keys, credentials (gitignored)
 ```
 
 ---
@@ -304,14 +301,100 @@ Done. Dedup, health monitoring, dashboard, and audit log all work automatically.
 
 ---
 
+## Screening Agent
+
+The Screening Agent runs automatically after every collection. It scores each opportunity on a 0–100 scale using **6 weighted rules**, then assigns a verdict (High / Medium / Low / Excluded).
+
+The scoring is fully transparent — every score has a per-rule breakdown explaining *why*.
+
+### How Scoring Works
+
+```
+  Opportunity arrives from collector
+         │
+         ▼
+  ┌──────────────────────────────────────────────────────────────┐
+  │  RULE 1: Deadline Feasibility (20%)                          │
+  │  "29 days left → 1.0 (comfortable)"                         │
+  ├──────────────────────────────────────────────────────────────┤
+  │  RULE 2: Geographic Relevance (25%)                          │
+  │  "Cameroon → 1.0 (primary market)"                           │
+  ├──────────────────────────────────────────────────────────────┤
+  │  RULE 3: Sector Fit (25%)                                    │
+  │  "IT & Technology → 1.0 (core sector)"                       │
+  ├──────────────────────────────────────────────────────────────┤
+  │  RULE 4: Notice Actionability (15%)                          │
+  │  "RFP → 1.0 (active tender)"                                │
+  ├──────────────────────────────────────────────────────────────┤
+  │  RULE 5: Data Completeness (10%)                             │
+  │  "7/8 fields filled → 0.88"                                  │
+  ├──────────────────────────────────────────────────────────────┤
+  │  RULE 6: Opportunity Value (5%)                              │
+  │  "No value specified → 0.4"                                  │
+  └──────────────────────────┬───────────────────────────────────┘
+                             │
+                    Weighted average = 92.8
+                             │
+                    ┌────────▼─────────┐
+                    │  VERDICT: HIGH   │
+                    │  (≥75 = shortlist)│
+                    └──────────────────┘
+```
+
+### Verdicts
+
+| Score | Verdict | Action |
+|-------|---------|--------|
+| 75–100 | **High** | Shortlist — boss should see this |
+| 50–74 | **Medium** | Worth reviewing if time permits |
+| 25–49 | **Low** | Unlikely to pursue |
+| 0–24 | **Excluded** | Contract awards, expired, wrong geography |
+
+### Configuration
+
+All scoring parameters are in `config/screening_profiles/deloitte_tunisie.yaml`:
+
+- **Rule weights** — which dimensions matter most
+- **Target countries** — primary (DAF) and secondary (France, Belgium, Canada...)
+- **Target sectors** — Deloitte service lines vs excluded categories
+- **Thresholds** — minimum deadline days, contract value, verdict cutoffs
+
+To create a profile for a different office: copy the YAML, rename, adjust values. Zero code changes.
+
+### Re-screening
+
+```bash
+# Re-score all opportunities (after editing the YAML profile)
+python -c "from core.database import screen_opportunities; screen_opportunities(force=True)"
+```
+
+---
+
+## Design Patterns
+
+| Pattern | Where | What it does |
+|---------|-------|-------------|
+| **Strategy** | Each source file | Different collection method, same interface (`_collect()` → `list[RawOpportunity]`) |
+| **Template Method** | `BaseCollector.collect()` | Wraps every collector with timing, circuit breaking, error handling |
+| **Circuit Breaker** | `BaseCollector` | 3 consecutive failures → source auto-skipped |
+| **Dual Extraction** | All scrapers | CSS first → LLM fallback if CSS returns nothing |
+| **Health Monitoring** | `check_source_health()` | Compares results against historical average, alerts on anomalies |
+| **Hub-and-Spoke** | Orchestrator | One coordinator, isolated collectors, no cross-talk |
+| **Repository** | `database.py` | All DB access behind `store_results()` — swap DB engine freely |
+| **Dedup** | `compute_hash()` | SHA-256 of `source_id:external_id:title:url` — no duplicates ever |
+| **Rule / Protocol** | `screening/rules.py` | Each scoring rule is independent, pluggable, testable |
+| **Configuration-driven** | Screening profiles | YAML files drive all scoring — no code changes to adjust |
+
+---
+
 ## What's Next
 
-This POC covers the **Collector Agent** only. The full pipeline has 6 agents:
+The pipeline has 6 agents:
 
 | # | Agent | Status | What it does |
 |---|-------|--------|-------------|
 | 1 | **Collector** | Done | Fetches opportunities from 6 sources |
-| 2 | Screening | Next | Rule-based filtering (deadline, country, exclusions) |
+| 2 | **Screening** | Done | Scores and ranks with 6 weighted rules |
 | 3 | Reader | Planned | LLM extracts structured fields from full notice text |
 | 4 | Assessor | Planned | Scores each opportunity Pass/Fail/Unknown |
 | 5 | Dispatcher | Planned | Routes to the right team members |

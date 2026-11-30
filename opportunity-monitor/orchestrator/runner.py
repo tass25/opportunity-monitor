@@ -9,7 +9,7 @@ import asyncio
 import structlog
 
 from collector.base import BaseCollector
-from core.database import check_source_health, init_db, store_results
+from core.database import check_source_health, init_db, screen_opportunities, store_results
 from core.schemas import CollectionResult
 from sources.afdb import AfDBCollector
 from sources.grantsgov import GrantsGovCollector
@@ -76,6 +76,10 @@ async def run_collection(source_ids: list[str] | None = None) -> list[Collection
         failed=sum(1 for r in results if r.status == "failed"),
         total_opportunities=sum(len(r.opportunities) for r in results),
     )
+
+    # Auto-screen new opportunities after collection
+    scored = screen_opportunities()
+    logger.info("auto_screening_complete", scored=scored)
 
     return results
 

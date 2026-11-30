@@ -42,6 +42,9 @@ def _migrate_add_columns() -> None:
         ("opportunities", "language_group", "VARCHAR(10)"),
         ("opportunities", "sector_tags", "VARCHAR(500)"),
         ("opportunities", "deloitte_relevant", "BOOLEAN DEFAULT 1"),
+        ("opportunities", "screening_score", "FLOAT"),
+        ("opportunities", "screening_verdict", "VARCHAR(20)"),
+        ("opportunities", "screening_breakdown", "TEXT"),
     ]
     with engine.connect() as conn:
         for table, col, col_type in new_columns:
@@ -247,6 +250,38 @@ def backfill_classifications() -> int:
         session.commit()
     logger.info("backfill_complete", updated=updated)
     return updated
+
+
+def screen_opportunities(profile_name: str = "deloitte_tunisie", force: bool = False) -> int:
+    """
+    Run the screening engine on all unscreened opportunities (or all if force=True).
+
+    Returns the number of opportunities scored.
+    """
+    from screening.engine import ScreeningEngine
+
+    engine = ScreeningEngine.load(profile_name)
+    scored = 0
+
+    with SessionLocal() as session:
+        if force:
+            opps = session.execute(select(Opportunity)).scalars().all()
+        else:
+            opps = session.execute(
+                select(Opportunity).where(Opportunity.screening_score.is_(None))
+            ).scalars().all()
+
+        for opp in opps:
+            result = engine.screen(opp)
+            opp.screening_score = result.score
+            opp.screening_verdict = result.verdict
+            opp.screening_breakdown = engine.breakdown_to_json(result.breakdown)
+            scored += 1
+
+        session.commit()
+
+    logger.info("screening_complete", scored=scored, profile=profile_name)
+    return scored
 
 
 def get_session() -> Session:

@@ -103,6 +103,23 @@ st.markdown(f"""
     .dl-ok {{ color: {GREEN_DARK}; }}
     .dl-expired {{ color: {GREY_500}; text-decoration: line-through; }}
     .dl-none {{ color: #BDBDBD; }}
+
+    /* Screening score badge */
+    .score-badge {{
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 42px; height: 42px; border-radius: 50%;
+        font-size: 0.82rem; font-weight: 700; color: {WHITE};
+        flex-shrink: 0;
+    }}
+    .score-high {{ background: {GREEN}; }}
+    .score-medium {{ background: {BLUE}; }}
+    .score-low {{ background: {ORANGE}; }}
+    .score-excluded {{ background: {GREY_500}; }}
+
+    .verdict-label {{
+        font-size: 0.65rem; text-transform: uppercase; letter-spacing: 0.5px;
+        font-weight: 700; text-align: center; margin-top: 2px;
+    }}
 </style>
 """, unsafe_allow_html=True)
 
@@ -141,6 +158,21 @@ def metric(value: str, label: str, style: str = "green") -> str:
     return f'<div class="metric-card {style}"><div class="value">{value}</div><div class="label">{label}</div></div>'
 
 
+def score_badge(opp) -> str:
+    """Render a circular score badge with color based on verdict."""
+    score = opp.screening_score
+    verdict = (opp.screening_verdict or "").lower()
+    if score is None:
+        return ""
+    css_class = f"score-{verdict}" if verdict in ("high", "medium", "low", "excluded") else "score-low"
+    return (
+        f'<div style="display:flex;flex-direction:column;align-items:center;">'
+        f'<span class="score-badge {css_class}">{score:.0f}</span>'
+        f'<span class="verdict-label" style="color:{SECTOR_COLORS.get("Unclassified","#999")}">{verdict}</span>'
+        f'</div>'
+    )
+
+
 def render_card(opp) -> str:
     title = esc(opp.title[:180])
     if opp.url:
@@ -151,6 +183,7 @@ def render_card(opp) -> str:
 
     pills = sector_pills(opp.sector_tags)
     dl = fmt_deadline(opp.deadline)
+    badge = score_badge(opp)
 
     lang = ""
     if opp.language_group == "FR":
@@ -169,7 +202,15 @@ def render_card(opp) -> str:
         details.append(f"Published {opp.published_date.strftime('%d %b %Y')}")
     details_html = f'<div class="opp-details">{" · ".join(details)}</div>' if details else ""
 
-    return f"""<div class="opp-card">
+    # Card border color based on verdict
+    verdict = (opp.screening_verdict or "").lower()
+    border_color = {
+        "high": GREEN, "medium": BLUE, "low": ORANGE, "excluded": GREY_500,
+    }.get(verdict, GREEN)
+
+    return f"""<div class="opp-card" style="border-left-color:{border_color}; display:flex; gap:14px; align-items:flex-start;">
+{badge}
+<div style="flex:1; min-width:0;">
 <div class="opp-title">{title_html}</div>
 <div class="opp-meta">
 <span class="src">{esc(opp.source_id)}</span>
@@ -178,6 +219,7 @@ def render_card(opp) -> str:
 <span style="margin-left:auto;">{dl}</span>
 </div>
 {details_html}
+</div>
 </div>"""
 
 
@@ -208,6 +250,10 @@ with SessionLocal() as session:
     en_count = session.execute(
         select(func.count(Opportunity.id)).where(Opportunity.language_group == "EN")
     ).scalar() or 0
+    shortlist_count = session.execute(
+        select(func.count(Opportunity.id)).where(Opportunity.screening_verdict == "High")
+    ).scalar() or 0
+
     latest_run = session.execute(
         select(CollectionRun.started_at).order_by(CollectionRun.started_at.desc()).limit(1)
     ).scalar()
@@ -266,6 +312,12 @@ with st.sidebar:
 
     deadline_filter = st.radio("Deadline", ["All", "Active", "Urgent (< 7d)", "Expiring (< 30d)", "Expired"])
 
+    verdict_filter = st.radio(
+        "Screening",
+        ["All", "High", "Medium", "Low", "Excluded"],
+        horizontal=True,
+    )
+
     deloitte_only = st.toggle("Deloitte-relevant only", value=False)
 
     all_sectors = sorted(DELOITTE_SECTORS) + sorted(NON_DELOITTE_SECTORS) + ["Unclassified"]
@@ -294,9 +346,9 @@ st.markdown("")
 
 c1, c2, c3, c4, c5, c6 = st.columns(6)
 c1.markdown(metric(f"{total_opps:,}", "Total"), unsafe_allow_html=True)
-c2.markdown(metric(f"{deloitte_count:,}", "Deloitte Relevant"), unsafe_allow_html=True)
-c3.markdown(metric(f"{active_count:,}", "Active", "blue"), unsafe_allow_html=True)
-c4.markdown(metric(f"{expired_count:,}", "Expired", "orange"), unsafe_allow_html=True)
+c2.markdown(metric(f"{shortlist_count:,}", "Shortlisted", "green"), unsafe_allow_html=True)
+c3.markdown(metric(f"{deloitte_count:,}", "Deloitte Relevant"), unsafe_allow_html=True)
+c4.markdown(metric(f"{active_count:,}", "Active", "blue"), unsafe_allow_html=True)
 c5.markdown(metric(f"{fr_count:,}", "Francophone"), unsafe_allow_html=True)
 c6.markdown(metric(
     latest_run.strftime("%d %b") if latest_run else "—", "Last Run", "blue"
@@ -354,7 +406,14 @@ st.divider()
 # Opportunities list
 # ---------------------------------------------------------------------------
 with SessionLocal() as session:
-    query = select(Opportunity).order_by(Opportunity.collected_at.desc())
+    # Default sort: highest screening score first
+    query = select(Opportunity).order_by(
+        Opportunity.screening_score.desc().nullslast(),
+        Opportunity.collected_at.desc(),
+    )
+
+    if verdict_filter != "All":
+        query = query.where(Opportunity.screening_verdict == verdict_filter)
 
     if language_group_filter == "Francophone":
         query = query.where(Opportunity.language_group == "FR")
@@ -388,6 +447,8 @@ if not opportunities:
     st.info("No opportunities match your filters.")
 else:
     filter_parts = []
+    if verdict_filter != "All":
+        filter_parts.append(f"Screening: {verdict_filter}")
     if language_group_filter != "All":
         filter_parts.append(language_group_filter)
     if deadline_filter != "All":

@@ -1,0 +1,138 @@
+# ============================================================================
+# Screening Profile — Deloitte Conseil Tunisie
+# ============================================================================
+# This file drives all scoring decisions. Edit weights, add countries,
+# adjust thresholds — no code changes needed. The engine reloads on each run.
+#
+# To create a profile for a different client/office:
+#   1. Copy this file
+#   2. Rename it (e.g. deloitte_casablanca.yaml)
+#   3. Adjust the values below
+#   4. Load it with: ScreeningEngine.load("deloitte_casablanca")
+# ============================================================================
+
+name: "Deloitte Conseil Tunisie"
+description: "DAF-focused consulting firm — IT, Audit, Tax, Risk, Financial Advisory"
+
+# ---------------------------------------------------------------------------
+# Rule weights — must match rule names in screening/rules.py
+# Higher weight = more influence on the final score
+# ---------------------------------------------------------------------------
+weights:
+  deadline_feasibility: 20
+  geographic_relevance: 25
+  sector_fit: 25
+  notice_actionability: 15
+  data_completeness: 10
+  opportunity_value: 5
+
+# ---------------------------------------------------------------------------
+# Geographic targeting
+# Primary = DAF core markets (full score)
+# Secondary = other francophone markets (partial score)
+# ---------------------------------------------------------------------------
+geography:
+  primary:
+    # Deloitte Afrique Francophone (DAF) core countries
+    - "tunisia"
+    - "tunisie"
+    - "senegal"
+    - "sénégal"
+    - "cameroon"
+    - "cameroun"
+    - "ivory coast"
+    - "côte d'ivoire"
+    - "cote d'ivoire"
+    - "morocco"
+    - "maroc"
+    - "algeria"
+    - "algérie"
+    - "mali"
+    - "burkina faso"
+    - "niger"
+    - "chad"
+    - "tchad"
+    - "guinea"
+    - "guinée"
+    - "benin"
+    - "bénin"
+    - "togo"
+    - "gabon"
+    - "congo"
+    - "democratic republic of congo"
+    - "rdc"
+    - "drc"
+    - "madagascar"
+    - "mauritania"
+    - "mauritanie"
+    - "djibouti"
+    - "comoros"
+    - "comores"
+    - "central african republic"
+    - "centrafrique"
+    - "burundi"
+    - "rwanda"
+    - "equatorial guinea"
+    - "guinée équatoriale"
+    - "seychelles"
+    - "mauritius"
+    - "maurice"
+
+  secondary:
+    # Other francophone markets Deloitte Tunisie can serve
+    - "france"
+    - "belgium"
+    - "belgique"
+    - "canada"
+    - "luxembourg"
+    - "switzerland"
+    - "suisse"
+    - "monaco"
+    - "haiti"
+    - "haïti"
+    - "lebanon"
+    - "liban"
+    - "vanuatu"
+
+# ---------------------------------------------------------------------------
+# Sector targeting — mapped to Deloitte service lines
+# ---------------------------------------------------------------------------
+sectors:
+  core:
+    - "IT & Technology"
+    - "Audit & Assurance"
+    - "Consulting"
+    - "Tax & Legal"
+    - "Risk Advisory"
+    - "Financial Advisory"
+    - "Human Capital"
+
+  excluded:
+    - "Construction"
+    - "Agriculture"
+    - "Medical & Health Supplies"
+    - "Transport & Vehicles"
+    - "Supplies & Equipment"
+
+# ---------------------------------------------------------------------------
+# Deadline thresholds (days from now)
+# ---------------------------------------------------------------------------
+deadline:
+  min_days: 7           # Below this — almost impossible to prepare a bid
+  ideal_min_days: 14    # Comfortable minimum preparation time
+
+# ---------------------------------------------------------------------------
+# Contract value thresholds (in local currency equivalent)
+# ---------------------------------------------------------------------------
+value:
+  min_threshold: 50000      # Below this — may not justify bid cost
+  preferred_min: 500000     # Above this — high priority
+
+# ---------------------------------------------------------------------------
+# Verdict thresholds (0–100 score)
+# ---------------------------------------------------------------------------
+verdicts:
+  high: 75      # Shortlist — boss should see this
+  medium: 50    # Worth reviewing if time permits
+  low: 25       # Unlikely to pursue
+  # Below 25 → "Excluded" (auto-filtered)

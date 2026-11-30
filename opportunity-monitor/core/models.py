@@ -67,6 +67,9 @@ class Opportunity(Base):
     language_group: Mapped[str | None] = mapped_column(String(10))
     sector_tags: Mapped[str | None] = mapped_column(String(500))
     deloitte_relevant: Mapped[bool | None] = mapped_column(default=True)
+    screening_score: Mapped[float | None] = mapped_column(Float)
+    screening_verdict: Mapped[str | None] = mapped_column(String(20))
+    screening_breakdown: Mapped[str | None] = mapped_column(Text)
     collected_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     __table_args__ = (
@@ -74,6 +77,7 @@ class Opportunity(Base):
         Index("ix_opp_deadline", "deadline"),
         Index("ix_opp_country", "country"),
         Index("ix_opp_language_group", "language_group"),
+        Index("ix_opp_screening_score", "screening_score"),
     )
 
 
