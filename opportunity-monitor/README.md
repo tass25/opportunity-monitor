@@ -350,6 +350,8 @@ The scoring is fully transparent — every score has a per-rule breakdown explai
 | 25–49 | **Low** | Unlikely to pursue |
 | 0–24 | **Excluded** | Contract awards, expired, wrong geography |
 
+**Hard excludes:** Expired deadlines and already-decided notices (Contract Awards) are forced to "Excluded" regardless of score — they can't be acted on, so they should never appear in the shortlist. Stale scores are automatically refreshed when the dashboard loads.
+
 ### Configuration
 
 All scoring parameters are in `config/screening_profiles/deloitte_tunisie.yaml`:

@@ -86,6 +86,7 @@ class ScreeningEngine:
         results: list[RuleResult] = []
         total_weighted = 0.0
         total_weight = 0
+        hard_exclude = False
 
         for rule in self.rules:
             result = rule.score(opp, self.profile)
@@ -95,8 +96,12 @@ class ScreeningEngine:
                 total_weighted += result.score * result.weight
                 total_weight += result.weight
 
+            # Expired deadlines and already-decided notices can never be actionable
+            if result.score == 0.0 and rule.name in ("deadline_feasibility", "notice_actionability"):
+                hard_exclude = True
+
         score = round((total_weighted / total_weight) * 100, 1) if total_weight > 0 else 0.0
-        verdict = self._verdict(score)
+        verdict = "Excluded" if hard_exclude else self._verdict(score)
 
         return ScreeningResult(score=score, verdict=verdict, breakdown=results)
 

@@ -17,10 +17,11 @@ from sqlalchemy import func, or_, select
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.classifier import DELOITTE_SECTORS, NON_DELOITTE_SECTORS
-from core.database import SessionLocal, init_db
+from core.database import SessionLocal, init_db, refresh_stale_scores
 from core.models import CollectionRun, Opportunity, Source
 
 init_db()
+refresh_stale_scores()
 
 # ---------------------------------------------------------------------------
 # Brand palette

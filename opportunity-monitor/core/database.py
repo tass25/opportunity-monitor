@@ -284,5 +284,42 @@ def screen_opportunities(profile_name: str = "deloitte_tunisie", force: bool = F
     return scored
 
 
+def refresh_stale_scores(profile_name: str = "deloitte_tunisie") -> int:
+    """
+    Re-screen opportunities whose deadlines have passed but still carry
+    a non-Excluded verdict. The deadline rule will now penalise them,
+    pulling their score down or flipping them to Excluded.
+
+    Returns the number of opportunities re-scored.
+    """
+    from screening.engine import ScreeningEngine
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    eng = ScreeningEngine.load(profile_name)
+    refreshed = 0
+
+    with SessionLocal() as session:
+        stale = session.execute(
+            select(Opportunity).where(
+                Opportunity.deadline < now,
+                Opportunity.screening_verdict.isnot(None),
+                Opportunity.screening_verdict != "Excluded",
+            )
+        ).scalars().all()
+
+        for opp in stale:
+            result = eng.screen(opp)
+            opp.screening_score = result.score
+            opp.screening_verdict = result.verdict
+            opp.screening_breakdown = eng.breakdown_to_json(result.breakdown)
+            refreshed += 1
+
+        session.commit()
+
+    if refreshed:
+        logger.info("stale_scores_refreshed", count=refreshed)
+    return refreshed
+
+
 def get_session() -> Session:
     return SessionLocal()
