@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     j360_email: str = ""
     j360_password: str = ""
 
+    gep_username: str = ""
+    gep_password: str = ""
+
     log_level: str = "INFO"
 
     # Filters — applied globally unless overridden per source

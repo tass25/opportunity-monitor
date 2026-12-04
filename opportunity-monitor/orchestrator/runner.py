@@ -12,6 +12,7 @@ from collector.base import BaseCollector
 from core.database import check_source_health, init_db, screen_opportunities, store_results
 from core.schemas import CollectionResult
 from sources.afdb import AfDBCollector
+from sources.gep import GEPCollector
 from sources.grantsgov import GrantsGovCollector
 from sources.j360 import J360Collector
 from sources.undp import UNDPCollector
@@ -27,6 +28,7 @@ COLLECTORS: dict[str, type[BaseCollector]] = {
     "grantsgov": GrantsGovCollector,
     "undp": UNDPCollector,
     "j360": J360Collector,
+    "gep": GEPCollector,
 }
 
 

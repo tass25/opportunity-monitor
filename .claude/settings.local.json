@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(C:\\\\Users\\\\labou\\\\operations Agents\\\\opportunity-monitor\\\\.venv\\\\Scripts\\\\python *)",
+      "Bash(python *)",
+      "Read(//c/Users/labou/operations Agents/opportunity-monitor/**)",
+      "Bash(find . -maxdepth 2 -name \"__pycache__\" -not -path \"./.venv/*\")",
+      "Bash(find . -maxdepth 3 -type f -size +1M -not -path \"./.venv/*\")",
+      "Bash(mkdir -p \"/c/Users/labou/operations Agents/opportunity-monitor/screening\")",
+      "Bash(mkdir -p \"/c/Users/labou/operations Agents/opportunity-monitor/config/screening_profiles\")",
+      "Bash(taskkill //F //IM streamlit.exe)",
+      "Bash(pkill -f streamlit)"
+    ]
+  }
+}
