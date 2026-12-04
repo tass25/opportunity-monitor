@@ -45,6 +45,8 @@ def _migrate_add_columns() -> None:
         ("opportunities", "screening_score", "FLOAT"),
         ("opportunities", "screening_verdict", "VARCHAR(20)"),
         ("opportunities", "screening_breakdown", "TEXT"),
+        ("opportunities", "reader_status", "VARCHAR(20)"),
+        ("opportunities", "reader_summary", "TEXT"),
     ]
     with engine.connect() as conn:
         for table, col, col_type in new_columns:
@@ -93,6 +95,12 @@ def _seed_sources() -> None:
                 id="j360",
                 name="J360 Tenders",
                 url="https://app.j360.info/",
+                source_type=SourceType.BROWSER,
+            ),
+            Source(
+                id="gep",
+                name="GEP Smart Procurement",
+                url="https://eu.smart.gep.com",
                 source_type=SourceType.BROWSER,
             ),
         ]

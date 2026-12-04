@@ -105,22 +105,6 @@ st.markdown(f"""
     .dl-expired {{ color: {GREY_500}; text-decoration: line-through; }}
     .dl-none {{ color: #BDBDBD; }}
 
-    /* Screening score badge */
-    .score-badge {{
-        display: inline-flex; align-items: center; justify-content: center;
-        width: 42px; height: 42px; border-radius: 50%;
-        font-size: 0.82rem; font-weight: 700; color: {WHITE};
-        flex-shrink: 0;
-    }}
-    .score-high {{ background: {GREEN}; }}
-    .score-medium {{ background: {BLUE}; }}
-    .score-low {{ background: {ORANGE}; }}
-    .score-excluded {{ background: {GREY_500}; }}
-
-    .verdict-label {{
-        font-size: 0.65rem; text-transform: uppercase; letter-spacing: 0.5px;
-        font-weight: 700; text-align: center; margin-top: 2px;
-    }}
 </style>
 """, unsafe_allow_html=True)
 
@@ -159,21 +143,6 @@ def metric(value: str, label: str, style: str = "green") -> str:
     return f'<div class="metric-card {style}"><div class="value">{value}</div><div class="label">{label}</div></div>'
 
 
-def score_badge(opp) -> str:
-    """Render a circular score badge with color based on verdict."""
-    score = opp.screening_score
-    verdict = (opp.screening_verdict or "").lower()
-    if score is None:
-        return ""
-    css_class = f"score-{verdict}" if verdict in ("high", "medium", "low", "excluded") else "score-low"
-    return (
-        f'<div style="display:flex;flex-direction:column;align-items:center;">'
-        f'<span class="score-badge {css_class}">{score:.0f}</span>'
-        f'<span class="verdict-label" style="color:{SECTOR_COLORS.get("Unclassified","#999")}">{verdict}</span>'
-        f'</div>'
-    )
-
-
 def render_card(opp) -> str:
     title = esc(opp.title[:180])
     if opp.url:
@@ -184,7 +153,6 @@ def render_card(opp) -> str:
 
     pills = sector_pills(opp.sector_tags)
     dl = fmt_deadline(opp.deadline)
-    badge = score_badge(opp)
 
     lang = ""
     if opp.language_group == "FR":
@@ -203,15 +171,12 @@ def render_card(opp) -> str:
         details.append(f"Published {opp.published_date.strftime('%d %b %Y')}")
     details_html = f'<div class="opp-details">{" · ".join(details)}</div>' if details else ""
 
-    # Card border color based on verdict
     verdict = (opp.screening_verdict or "").lower()
     border_color = {
         "high": GREEN, "medium": BLUE, "low": ORANGE, "excluded": GREY_500,
     }.get(verdict, GREEN)
 
-    return f"""<div class="opp-card" style="border-left-color:{border_color}; display:flex; gap:14px; align-items:flex-start;">
-{badge}
-<div style="flex:1; min-width:0;">
+    return f"""<div class="opp-card" style="border-left-color:{border_color};">
 <div class="opp-title">{title_html}</div>
 <div class="opp-meta">
 <span class="src">{esc(opp.source_id)}</span>
@@ -220,7 +185,6 @@ def render_card(opp) -> str:
 <span style="margin-left:auto;">{dl}</span>
 </div>
 {details_html}
-</div>
 </div>"""
 
 
@@ -258,11 +222,6 @@ with SessionLocal() as session:
     latest_run = session.execute(
         select(CollectionRun.started_at).order_by(CollectionRun.started_at.desc()).limit(1)
     ).scalar()
-
-    source_counts = session.execute(
-        select(Opportunity.source_id, func.count(Opportunity.id))
-        .group_by(Opportunity.source_id).order_by(func.count(Opportunity.id).desc())
-    ).all()
 
     all_tags_raw = session.execute(
         select(Opportunity.sector_tags).where(Opportunity.sector_tags.isnot(None))
@@ -311,7 +270,7 @@ with st.sidebar:
 
     language_group_filter = st.radio("Language", ["All", "Francophone", "Anglophone"], horizontal=True)
 
-    deadline_filter = st.radio("Deadline", ["All", "Active", "Urgent (< 7d)", "Expiring (< 30d)", "Expired"])
+    deadline_filter = st.radio("Deadline", ["All", "Active", "Urgent (< 7d)", "Expiring (< 30d)"])
 
     verdict_filter = st.radio(
         "Screening",
@@ -358,7 +317,7 @@ c6.markdown(metric(
 st.markdown("")
 
 # ---------------------------------------------------------------------------
-# Charts
+# Shared chart config
 # ---------------------------------------------------------------------------
 plotly_layout = dict(
     paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
@@ -367,69 +326,35 @@ plotly_layout = dict(
     height=240,
 )
 
-ch1, ch2, ch3 = st.columns(3)
 
-with ch1:
-    if source_counts:
-        df = pd.DataFrame(source_counts, columns=["Source", "Count"])
-        fig = px.bar(df, x="Count", y="Source", orientation="h", color_discrete_sequence=[GREEN])
-        fig.update_layout(**plotly_layout, title="By Source",
-                          yaxis=dict(autorange="reversed"), xaxis=dict(showgrid=False))
-        fig.update_traces(hovertemplate="%{y}: %{x}")
-        st.plotly_chart(fig, width="stretch")
-
-with ch2:
-    df_lang = pd.DataFrame({
-        "Group": ["Francophone", "Anglophone", "Other"],
-        "Count": [fr_count, en_count, total_opps - fr_count - en_count],
-    })
-    fig = px.pie(df_lang, names="Group", values="Count", hole=0.55,
-                 color_discrete_sequence=[GREEN, BLUE, GREY_200])
-    fig.update_layout(**plotly_layout, title="Language Split",
-                      showlegend=True, legend=dict(orientation="h", y=-0.1))
-    fig.update_traces(textinfo="percent+value", textfont_size=11)
-    st.plotly_chart(fig, width="stretch")
-
-with ch3:
-    if sector_counts:
-        top = sorted(sector_counts.items(), key=lambda x: x[1], reverse=True)[:8]
-        df_sec = pd.DataFrame(top, columns=["Sector", "Count"])
-        fig = px.bar(df_sec, x="Count", y="Sector", orientation="h",
-                     color="Sector", color_discrete_map=SECTOR_COLORS)
-        fig.update_layout(**plotly_layout, title="Top Sectors",
-                          yaxis=dict(autorange="reversed"), xaxis=dict(showgrid=False),
-                          showlegend=False)
-        st.plotly_chart(fig, width="stretch")
-
-st.divider()
-
-# ---------------------------------------------------------------------------
-# Opportunities list
-# ---------------------------------------------------------------------------
-with SessionLocal() as session:
-    # Default sort: highest screening score first
+def _build_filtered_query(*, exclude_expired: bool = True):
+    """Build the opportunity query with sidebar filters applied."""
     query = select(Opportunity).order_by(
         Opportunity.screening_score.desc().nullslast(),
         Opportunity.collected_at.desc(),
     )
+    if exclude_expired:
+        query = query.where(
+            or_(Opportunity.deadline.is_(None), Opportunity.deadline > now)
+        )
+    else:
+        query = query.where(
+            Opportunity.deadline.isnot(None), Opportunity.deadline <= now
+        )
 
     if verdict_filter != "All":
         query = query.where(Opportunity.screening_verdict == verdict_filter)
-
     if language_group_filter == "Francophone":
         query = query.where(Opportunity.language_group == "FR")
     elif language_group_filter == "Anglophone":
         query = query.where(Opportunity.language_group == "EN")
-
-    if deadline_filter == "Active":
-        query = query.where(Opportunity.deadline > now)
-    elif deadline_filter == "Urgent (< 7d)":
-        query = query.where(Opportunity.deadline > now, Opportunity.deadline <= now + timedelta(days=7))
-    elif deadline_filter == "Expiring (< 30d)":
-        query = query.where(Opportunity.deadline > now, Opportunity.deadline <= now + timedelta(days=30))
-    elif deadline_filter == "Expired":
-        query = query.where(Opportunity.deadline.isnot(None), Opportunity.deadline <= now)
-
+    if exclude_expired:
+        if deadline_filter == "Active":
+            query = query.where(Opportunity.deadline > now)
+        elif deadline_filter == "Urgent (< 7d)":
+            query = query.where(Opportunity.deadline > now, Opportunity.deadline <= now + timedelta(days=7))
+        elif deadline_filter == "Expiring (< 30d)":
+            query = query.where(Opportunity.deadline > now, Opportunity.deadline <= now + timedelta(days=30))
     if sector_filter:
         query = query.where(or_(*[Opportunity.sector_tags.contains(s) for s in sector_filter]))
     if deloitte_only:
@@ -440,30 +365,142 @@ with SessionLocal() as session:
         query = query.where(Opportunity.title.ilike(f"%{keyword_filter}%"))
     if country_filter:
         query = query.where(Opportunity.country.ilike(f"%{country_filter}%"))
+    return query
 
-    query = query.limit(200)
-    opportunities = session.execute(query).scalars().all()
 
-if not opportunities:
-    st.info("No opportunities match your filters.")
-else:
-    filter_parts = []
-    if verdict_filter != "All":
-        filter_parts.append(f"Screening: {verdict_filter}")
-    if language_group_filter != "All":
-        filter_parts.append(language_group_filter)
-    if deadline_filter != "All":
-        filter_parts.append(deadline_filter)
-    if deloitte_only:
-        filter_parts.append("Deloitte only")
-    if sector_filter:
-        filter_parts.append(f"{len(sector_filter)} sectors")
-    summary = f" · {', '.join(filter_parts)}" if filter_parts else ""
-    st.caption(f"{len(opportunities)} results{summary}")
-
-    # Render cards in batches to avoid Streamlit overhead
+def _render_cards(opps):
+    if not opps:
+        st.info("No opportunities match your filters.")
+        return
     batch_size = 20
-    for i in range(0, len(opportunities), batch_size):
-        batch = opportunities[i:i + batch_size]
-        cards_html = "\n".join(render_card(opp) for opp in batch)
-        st.markdown(cards_html, unsafe_allow_html=True)
+    for i in range(0, len(opps), batch_size):
+        batch = opps[i:i + batch_size]
+        st.markdown("\n".join(render_card(o) for o in batch), unsafe_allow_html=True)
+
+
+# ---------------------------------------------------------------------------
+# Tabs
+# ---------------------------------------------------------------------------
+tab_active, tab_expired = st.tabs([
+    f"Active ({total_opps - expired_count:,})",
+    f"Expired ({expired_count:,})",
+])
+
+# ---- Active tab ----
+with tab_active:
+    ch1, ch2, ch3 = st.columns(3)
+
+    with ch1:
+        with SessionLocal() as session:
+            country_counts = session.execute(
+                select(Opportunity.country, func.count(Opportunity.id))
+                .where(
+                    Opportunity.country.isnot(None), Opportunity.country != "",
+                    or_(Opportunity.deadline.is_(None), Opportunity.deadline > now),
+                )
+                .group_by(Opportunity.country)
+                .order_by(func.count(Opportunity.id).desc())
+                .limit(10)
+            ).all()
+        if country_counts:
+            df_c = pd.DataFrame(country_counts, columns=["Country", "Count"])
+            fig = px.bar(df_c, x="Count", y="Country", orientation="h", color_discrete_sequence=[GREEN])
+            fig.update_layout(**plotly_layout, title="Top Countries",
+                              yaxis=dict(autorange="reversed"), xaxis=dict(showgrid=False))
+            fig.update_traces(hovertemplate="%{y}: %{x}")
+            st.plotly_chart(fig, width="stretch")
+
+    with ch2:
+        with SessionLocal() as session:
+            no_deadline = session.execute(
+                select(func.count(Opportunity.id)).where(Opportunity.deadline.is_(None))
+            ).scalar() or 0
+            urgent = session.execute(
+                select(func.count(Opportunity.id)).where(
+                    Opportunity.deadline > now, Opportunity.deadline <= now + timedelta(days=7)
+                )
+            ).scalar() or 0
+            expiring = session.execute(
+                select(func.count(Opportunity.id)).where(
+                    Opportunity.deadline > now + timedelta(days=7),
+                    Opportunity.deadline <= now + timedelta(days=30),
+                )
+            ).scalar() or 0
+        upcoming = active_count - urgent - expiring
+        if upcoming < 0:
+            upcoming = 0
+        df_dl = pd.DataFrame({
+            "Status": ["Urgent (< 7d)", "Expiring (< 30d)", "Later", "No deadline"],
+            "Count": [urgent, expiring, upcoming, no_deadline],
+        })
+        df_dl = df_dl[df_dl["Count"] > 0]
+        dl_colors = {"Urgent (< 7d)": RED, "Expiring (< 30d)": ORANGE, "Later": GREEN, "No deadline": GREY_200}
+        fig = px.pie(df_dl, names="Status", values="Count", hole=0.55,
+                     color="Status", color_discrete_map=dl_colors)
+        fig.update_layout(**plotly_layout, title="By Deadline",
+                          showlegend=True, legend=dict(orientation="h", y=-0.1))
+        fig.update_traces(textinfo="percent+value", textfont_size=11)
+        st.plotly_chart(fig, width="stretch")
+
+    with ch3:
+        if sector_counts:
+            top = sorted(sector_counts.items(), key=lambda x: x[1], reverse=True)[:8]
+            df_sec = pd.DataFrame(top, columns=["Sector", "Count"])
+            fig = px.bar(df_sec, x="Count", y="Sector", orientation="h",
+                         color="Sector", color_discrete_map=SECTOR_COLORS)
+            fig.update_layout(**plotly_layout, title="Top Sectors",
+                              yaxis=dict(autorange="reversed"), xaxis=dict(showgrid=False),
+                              showlegend=False)
+            st.plotly_chart(fig, width="stretch")
+
+    st.divider()
+
+    with SessionLocal() as session:
+        active_opps = session.execute(_build_filtered_query(exclude_expired=True)).scalars().all()
+    _render_cards(active_opps)
+
+# ---- Expired tab ----
+with tab_expired:
+    ech1, ech2 = st.columns(2)
+
+    with ech1:
+        with SessionLocal() as session:
+            exp_country = session.execute(
+                select(Opportunity.country, func.count(Opportunity.id))
+                .where(
+                    Opportunity.country.isnot(None), Opportunity.country != "",
+                    Opportunity.deadline.isnot(None), Opportunity.deadline <= now,
+                )
+                .group_by(Opportunity.country)
+                .order_by(func.count(Opportunity.id).desc())
+                .limit(10)
+            ).all()
+        if exp_country:
+            df_ec = pd.DataFrame(exp_country, columns=["Country", "Count"])
+            fig = px.bar(df_ec, x="Count", y="Country", orientation="h", color_discrete_sequence=[GREY_500])
+            fig.update_layout(**plotly_layout, title="Expired — By Country",
+                              yaxis=dict(autorange="reversed"), xaxis=dict(showgrid=False))
+            fig.update_traces(hovertemplate="%{y}: %{x}")
+            st.plotly_chart(fig, width="stretch")
+
+    with ech2:
+        with SessionLocal() as session:
+            exp_source = session.execute(
+                select(Opportunity.source_id, func.count(Opportunity.id))
+                .where(Opportunity.deadline.isnot(None), Opportunity.deadline <= now)
+                .group_by(Opportunity.source_id)
+                .order_by(func.count(Opportunity.id).desc())
+            ).all()
+        if exp_source:
+            df_es = pd.DataFrame(exp_source, columns=["Source", "Count"])
+            fig = px.bar(df_es, x="Count", y="Source", orientation="h", color_discrete_sequence=[GREY_500])
+            fig.update_layout(**plotly_layout, title="Expired — By Source",
+                              yaxis=dict(autorange="reversed"), xaxis=dict(showgrid=False))
+            fig.update_traces(hovertemplate="%{y}: %{x}")
+            st.plotly_chart(fig, width="stretch")
+
+    st.divider()
+
+    with SessionLocal() as session:
+        expired_opps = session.execute(_build_filtered_query(exclude_expired=False)).scalars().all()
+    _render_cards(expired_opps)

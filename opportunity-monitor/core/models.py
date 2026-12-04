@@ -70,6 +70,8 @@ class Opportunity(Base):
     screening_score: Mapped[float | None] = mapped_column(Float)
     screening_verdict: Mapped[str | None] = mapped_column(String(20))
     screening_breakdown: Mapped[str | None] = mapped_column(Text)
+    reader_status: Mapped[str | None] = mapped_column(String(20))  # pending, done, failed, skipped
+    reader_summary: Mapped[str | None] = mapped_column(Text)
     collected_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     __table_args__ = (
@@ -92,6 +94,23 @@ class CollectionRun(Base):
     opportunities_found: Mapped[int] = mapped_column(default=0)
     opportunities_new: Mapped[int] = mapped_column(default=0)
     error_message: Mapped[str | None] = mapped_column(Text)
+
+
+class OpportunityDocument(Base):
+    __tablename__ = "opportunity_documents"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    opportunity_id: Mapped[int] = mapped_column(index=True)
+    doc_type: Mapped[str] = mapped_column(String(20))  # page, pdf, docx, other
+    filename: Mapped[str | None] = mapped_column(String(500))
+    extracted_text: Mapped[str | None] = mapped_column(Text)
+    doc_url: Mapped[str | None] = mapped_column(String(1000))
+    extraction_error: Mapped[str | None] = mapped_column(String(500))
+    extracted_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_oppdoc_opp_id", "opportunity_id"),
+    )
 
 
 class AuditLog(Base):

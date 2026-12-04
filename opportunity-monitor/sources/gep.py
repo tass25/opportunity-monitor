@@ -10,7 +10,7 @@ Navigation flow:
   3. Click #homeId (IKBEL'S WORKSPACE)
   4. Click #viewNavMenuItem (MANAGE green button)
   5. Click #button_showAllrfx (SHOW ALL)
-  6. Filter: open filter → EVENT STATUS → check All → uncheck "Response closed" → APPLY
+  6. Filter: EVENT STATUS → check All → uncheck "Response closed", "Awarded", "Completed" → APPLY
   7. Click SHOW MORE until all items loaded
   8. Parse card text for structured data
 """
@@ -142,14 +142,12 @@ class GEPCollector(BaseCollector):
         logger.info("gep_on_listing", url=page.url[:100])
 
     async def _apply_status_filter(self, page: Page) -> None:
-        """Open filter panel, exclude 'Response closed' events."""
+        """Open filter panel, check All then exclude closed/awarded/completed."""
         logger.info("gep_applying_filter")
 
-        # Open filter panel
         await page.click("#rightContentToggle")
         await page.wait_for_timeout(2000)
 
-        # Click EVENT STATUS tab
         await page.evaluate("""() => {
             const els = document.querySelectorAll('*');
             for (const el of els) {
@@ -158,11 +156,14 @@ class GEPCollector(BaseCollector):
         }""")
         await page.wait_for_timeout(2000)
 
-        # Check All (via label — checkbox is covered by label overlay)
         await page.click('label[for="checkbox-2"]')
         await page.wait_for_timeout(1000)
 
-        # Uncheck "Response closed" (checkbox-6)
+        # Uncheck: Awarded (3), Completed (4), Response closed (6)
+        await page.click('label[for="checkbox-3"]')
+        await page.wait_for_timeout(500)
+        await page.click('label[for="checkbox-4"]')
+        await page.wait_for_timeout(500)
         await page.click('label[for="checkbox-6"]')
         await page.wait_for_timeout(1000)
 
@@ -179,58 +180,48 @@ class GEPCollector(BaseCollector):
 
     async def _load_all_items(self, page: Page) -> None:
         """Click SHOW MORE repeatedly until all items are loaded."""
-        prev_count = await page.evaluate(
-            "() => (document.body.innerText.match(/Event Number/g) || []).length"
-        )
-        stale = 0
         for round_num in range(30):
-            show_more_clicked = await page.evaluate("""() => {
-                const els = document.querySelectorAll('a, span, div');
-                for (const el of els) {
-                    const t = (el.innerText || '').trim();
-                    if (t === 'SHOW MORE' && el.offsetParent !== null) {
-                        el.click();
-                        return true;
-                    }
-                }
-                return false;
-            }""")
-            if not show_more_clicked:
+            btn = page.locator('a.btn-flat:has-text("SHOW MORE"):visible')
+            if await btn.count() == 0:
                 break
-            await page.wait_for_timeout(4000)
+            try:
+                await btn.click(timeout=5000)
+            except Exception:
+                break
+            await page.wait_for_timeout(6000)
             count = await page.evaluate(
                 "() => (document.body.innerText.match(/Event Number/g) || []).length"
             )
-            if count <= prev_count:
-                stale += 1
-                if stale >= 2:
-                    break
-            else:
-                stale = 0
-                logger.debug("gep_show_more", round=round_num + 1, items=count)
-            prev_count = count
+            logger.debug("gep_show_more", round=round_num + 1, items=count)
 
-        logger.info("gep_items_loaded", total=prev_count)
+        total = await page.evaluate(
+            "() => (document.body.innerText.match(/Event Number/g) || []).length"
+        )
+        logger.info("gep_items_loaded", total=total)
 
     async def _extract_items(self, page: Page) -> list[RawOpportunity]:
         items = await page.evaluate(r"""() => {
             const text = document.body.innerText;
             const lines = text.split('\n').map(l => l.trim()).filter(l => l);
             const items = [];
-            let current = null;
+            const statusPattern = /^(CLOSED|RESPONSE IN PROGRESS|RESPONSE PENDING|RESPONSE OPEN|RESPONSE CLOSED|AWARDING|AWARDED|GUIDELINES STAGE|GUIDELINES|PENDING SELECTION|PENDING|CANCELLED|DRAFT|WITHDRAWN|ON HOLD|COMPLETED)/;
 
-            for (const line of lines) {
-                if (/^PR \d/.test(line)) {
-                    if (current && current.title) items.push(current);
-                    current = { title: line, status: '', details: '' };
-                } else if (current && !current.status &&
-                           /^(CLOSED|RESPONSE|AWARDING|AWARDED|GUIDELINES|PENDING|CANCELLED|DRAFT|WITHDRAWN|ON HOLD|COMPLETED)/.test(line)) {
-                    current.status = line;
-                } else if (current && line.startsWith('Event Number')) {
-                    current.details = line;
+            for (let i = 0; i < lines.length; i++) {
+                if (statusPattern.test(lines[i])) {
+                    const title = i > 0 ? lines[i - 1] : '';
+                    const status = lines[i];
+                    let details = '';
+                    for (let j = i + 1; j < Math.min(i + 10, lines.length); j++) {
+                        if (lines[j].startsWith('Event Number')) {
+                            details = lines[j];
+                            break;
+                        }
+                    }
+                    if (title.length >= 10 && details) {
+                        items.push({ title, status, details });
+                    }
                 }
             }
-            if (current && current.title) items.push(current);
 
             return items.map(item => {
                 const d = item.details;
@@ -250,8 +241,11 @@ class GEPCollector(BaseCollector):
 
         logger.info("gep_extracted_raw", count=len(items))
 
+        rfp_items = [i for i in items if i.get("eventType") == "Request for Proposal"]
+        logger.info("gep_filtered_rfp", total=len(items), rfp=len(rfp_items))
+
         opportunities = []
-        for item in items:
+        for item in rfp_items:
             opp = self._parse_item(item)
             if opp:
                 opportunities.append(opp)
